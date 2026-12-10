@@ -1,0 +1,14 @@
+sequenceDiagram
+    autonumber
+    participant Det as RedisFailoverDetector / Admin / Reconciler
+    participant PG as PostgreSQL
+    participant Redis as Redis 7
+
+    Det->>PG: BEGIN + pg_advisory_xact_lock(saleId) (exclusive)
+    Note over PG: Waits for in-flight shared locks to drain; blocks new reserves
+    Det->>PG: UPDATE sales SET status='PAUSED', epoch = epoch + 1
+    Det->>PG: SELECT ticket_id FROM tickets WHERE sale_id = saleId
+    Det->>PG: SELECT id, ticket_id, user_id FROM orders WHERE status IN ('RESERVED','PAYMENT_PENDING','PAID')
+    Det->>Redis: DEL new epoch keys + SADD available + HSET holds & buyers + SET epoch
+    Det->>PG: UPDATE sales SET status='OPEN'
+    PG-->>Det: COMMIT (releases advisory lock)

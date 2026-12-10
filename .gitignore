@@ -1,0 +1,19 @@
+# Compiled class files and build output
+target/
+*.class
+*.jar
+*.war
+*.ear
+
+# IDE and OS files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+.metadata/
+
+# Logs and local env
+*.log
+.env
+load-test/results/

@@ -1,0 +1,51 @@
+sequenceDiagram
+    autonumber
+    actor User
+    participant API as ticket-api
+    participant RL as Redis (RateLimit & Gate)
+    participant PG as PostgreSQL
+
+    User->>API: POST /api/sales/{saleId}/reservations (X-User-Id)
+    API->>RL: INCR rl:{userId}
+    alt Rate limit exceeded
+        RL-->>API: count > max
+        API-->>User: 429 Too Many Requests
+    end
+    API->>API: Check local soldOut flag (500 ms TTL)
+    alt Flag active
+        API-->>User: 409 SOLD_OUT
+    end
+    API->>API: orderId = UUIDv7, epoch = EpochCache(saleId)
+    API->>RL: EVALSHA reserve.lua (available, buyers, holds)
+    alt SOLD_OUT / DUPLICATE
+        RL-->>API: SOLD_OUT or DUPLICATE
+        API-->>User: 409 Conflict
+    else Ticket popped & held
+        RL-->>API: ticketId
+        API->>PG: BEGIN + pg_advisory_xact_lock_shared(saleId)
+        API->>PG: SELECT status, epoch FROM sales WHERE id = saleId
+        API->>PG: INSERT orders (RESERVED) + INSERT outbox (TicketReserved)
+        alt COMMIT OK
+            PG-->>API: COMMIT
+            API-->>User: 200 {orderId, ticketId, expiresAt}
+        else uq_active_ticket (phantom ticket)
+            API->>RL: EVALSHA abandon.lua + trigger reconciliation
+            API->>API: Retry from step 3 with new orderId (max 3)
+        else uq_active_user
+            API->>RL: EVALSHA release.lua
+            API-->>User: 409 DUPLICATE
+        else Epoch mismatch
+            API->>RL: EVALSHA release.lua (old epoch) + invalidate EpochCache
+            API->>API: Retry once with fresh epoch
+        else Sale PAUSED
+            API->>RL: EVALSHA release.lua
+            API-->>User: 503 PAUSED (Retry-After: 1)
+        else Ambiguous commit (reset / timeout during COMMIT)
+            API->>PG: SELECT 1 FROM orders WHERE id = orderId
+            alt Row exists
+                API-->>User: 200 {orderId, ticketId, expiresAt}
+            else Row missing or lookup fails (NO release!)
+                API-->>User: 202 {orderId, ticketId, expiresAt, status:"CONFIRMING"}
+            end
+        end
+    end

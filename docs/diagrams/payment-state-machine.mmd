@@ -1,0 +1,11 @@
+stateDiagram-v2
+    [*] --> RESERVED: Redis reserve + PG INSERT
+    RESERVED --> PAYMENT_PENDING: PaymentInitiator CAS
+    RESERVED --> PAID: Early SUCCESS callback
+    PAYMENT_PENDING --> PAID: SUCCESS callback (OrderPaid)
+    RESERVED --> FAILED: FAILURE callback -> fenced release
+    PAYMENT_PENDING --> FAILED: FAILURE callback -> fenced release
+    RESERVED --> EXPIRED: ExpirySweeper -> fenced release
+    PAYMENT_PENDING --> EXPIRED: ExpirySweeper -> fenced release
+    EXPIRED --> REFUND_PENDING: Late SUCCESS callback (RefundRequested)
+    REFUND_PENDING --> REFUNDED: Refund settled

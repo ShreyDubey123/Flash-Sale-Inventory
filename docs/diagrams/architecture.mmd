@@ -1,0 +1,20 @@
+flowchart TD
+    U[Users 50k-1M] --> CDN["CDN / WAF (Bot Filter, Per-IP Limit, Cached SOLD-OUT)"]
+    CDN --> LB[Load Balancer]
+    LB --> API["ticket-api (Stateless Spring Boot 3.5, Java 21 Virtual Threads)"]
+
+    API -->|"a) Rate limit (rl:{userId}) & b) Local soldOut flag (500ms TTL)"| R["Redis 7 (AOF everysec, Epoch-namespaced keys)"]
+    API -->|"c) reserve.lua (EVALSHA)"| R
+    API -->|"d) Ownership txn (advisory lock + orders + outbox)"| PG["PostgreSQL 16 (Source of Truth)"]
+
+    PG -->|"OutboxRelay (100ms, SKIP LOCKED)"| K["Apache Kafka (KRaft)"]
+    K -->|TicketReserved| PI[PaymentInitiator]
+    PI -->|idempotencyKey = orderId| PGW[MockPaymentGateway]
+    PGW -->|"POST /api/payments/callback"| W_CB[PaymentCallbackController]
+    W_CB -->|"CAS + payment_events dedupe"| PG
+    K -->|"OrderPaid / OrderExpired / RefundRequested"| NC[NotificationConsumer]
+
+    SW["sale-worker"] -->|"ExpirySweeper (1s, SKIP LOCKED)"| PG
+    SW -->|"Fenced release.lua"| R
+    SW -->|"ReconciliationJob (5s, Invariants 1 & 2)"| R
+    SW -->|"ReconciliationJob"| PG
