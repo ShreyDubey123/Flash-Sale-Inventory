@@ -68,6 +68,18 @@ curl -s http://localhost:8080/admin/sales/1/invariants
 
 ---
 
+## Proof Points
+
+| Claim | Evidence |
+|---|---|
+| **Zero overselling** (10k tickets, 50k users) | [load-test/summary.json](load-test/summary.json) — `9,085` `PAID` + `915` `available` = `10,000`, **0 oversold** |
+| **Failure & chaos recovery** (8/8 pass) | [docs/ai-history/chaos-test-results.log](docs/ai-history/chaos-test-results.log) — concurrency, Redis failover, Toxiproxy ambiguous commit, expiry race, fencing, duplicate/late callbacks |
+| **Architecture & trade-offs** | [docs/DESIGN.md](docs/DESIGN.md) — 18 sections + measured results + failure table |
+| **Visual architecture** | [docs/diagrams/](docs/diagrams) — 4 Mermaid sources + exported PNGs |
+| **AI build & debugging log** | [docs/ai-history/build-log.md](docs/ai-history/build-log.md) |
+
+---
+
 ## Documentation
 - Architecture & failure analysis: [docs/DESIGN.md](docs/DESIGN.md)
 - Diagrams: [docs/diagrams/](docs/diagrams)

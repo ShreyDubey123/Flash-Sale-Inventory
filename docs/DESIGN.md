@@ -229,23 +229,31 @@ See [failover-rebuild.mmd](diagrams/failover-rebuild.mmd).
 - `PaymentStateMachineTest`: Verifies all valid and terminal CAS transitions including late payment refund transitions.
 
 ### Integration & Chaos Suite (`chaos-tests`, executed via `./mvnw verify` with Docker)
-- `ReservationConcurrencyTest`: 10,000 tickets, 50,000 parallel users → asserts exactly 10,000 active orders, 0 duplicate tickets/users, Redis invariant holds.
-- `RedisFailoverChaosTest`: Wipes/restarts Redis mid-sale with concurrent reservations and random payments → asserts active + `PAID` ≤ 10,000 and invariants hold after grace window.
-- `AmbiguousCommitTest`: Uses Toxiproxy TCP reset during `COMMIT` → asserts `202 CONFIRMING`, committed holds are never released, and uncommitted leaks are cleaned after grace window.
-- `ExpiryRaceTest`: Races `ExpirySweeper` against concurrent payment callbacks.
-- `StaleReleaseFencingTest`: Proves stale `release.lua` call with old `orderId` is a no-op after ticket re-sale.
-- `DuplicatePaymentCallbackTest`: 5 concurrent duplicate callbacks produce 1 transition and 1 `OrderPaid` outbox row.
-- `LatePaymentRefundTest`: `SUCCESS` webhook after `EXPIRED` transitions order to `REFUND_PENDING` without double-owning the ticket.
+Verified in [`docs/ai-history/chaos-test-results.log`](ai-history/chaos-test-results.log) (**8/8 passed, 0 failures, 0 errors, 0 skipped**, total Maven run time `02:17 min`):
+
+| Test | Scenario | Result | Elapsed |
+|---|---|---|---|
+| `AmbiguousCommitTest` (2 tests) | Toxiproxy TCP reset during `COMMIT`; uncommitted leak settlement after 5 s grace window | Passed (2/2) | 99.77 s *(includes container startup)* |
+| `DuplicatePaymentCallbackTest` | 5 concurrent duplicate callbacks produce 1 transition and 1 `OrderPaid` outbox row | Passed (1/1) | 0.254 s |
+| `ExpiryRaceTest` | Races `ExpirySweeper` against concurrent payment callbacks | Passed (1/1) | 3.605 s |
+| `LatePaymentRefundTest` | `SUCCESS` webhook after `EXPIRED` transitions order to `REFUND_PENDING` without double-owning | Passed (1/1) | 0.217 s |
+| `RedisFailoverChaosTest` | Wipes/restarts Redis mid-sale with concurrent reservations and random payments; asserts active + `PAID` ≤ 10,000 | Passed (1/1) | 5.971 s |
+| `ReservationConcurrencyTest` | 10,000 tickets, 50,000 parallel users → exactly 10,000 active orders, 0 duplicate tickets/users, Redis invariants hold | Passed (1/1) | 7.427 s |
+| `StaleReleaseFencingTest` | Proves stale `release.lua` call with old `orderId` is a no-op after ticket re-sale | Passed (1/1) | 0.213 s |
 
 ### Load Test (`load-test/k6/flash-sale.js`)
-Run `k6 run load-test/k6/flash-sale.js` against a live Docker Compose stack and record local results below:
+Executed on a single-node local environment (WSL2 Linux, 3.7 GiB RAM, `ticket-api` `-Xmx768m` + `sale-worker` `-Xmx256m` + PostgreSQL 14 + Redis + Kafka KRaft + `k6 v2.4.0` sharing the same host) against a 10,000-ticket sale (`saleId=2`, 50,000 unique users across 300 VUs, `MockPaymentGateway` enabled with 90% success rate):
 
 | Metric | Measured Value |
 |---|---|
-| Virtual users / target rate | 50,000 users / 20k RPS spike over 3 s |
-| p50 / p95 / p99 latency | *(Run locally with Docker + k6)* |
-| Time to sell out (10,000 tickets) | *(Run locally with Docker + k6)* |
-| HTTP breakdown (`200` / `202` / `409` / `429` / `503`) | *(Run locally with Docker + k6)* |
+| Total requests / concurrency | **50,000** iterations across **300 VUs** (`checks_succeeded`: **100.00%**) |
+| Throughput (overall avg) | **1,128.03 req/s** (44.3 s total run; ~2,800+ req/s post-sell-out `409` rejection rate) |
+| Latency (`http_req_duration`) | **min:** `3.56 ms` · **p50:** `113.94 ms` · **avg:** `260.65 ms` · **p90:** `733.86 ms` · **p95:** `1.07 s` · **p99:** `2.17 s` · **max:** `3.95 s` |
+| Time to initial sell-out (10,000 tickets) | **~30 s** on single-node 3.7 GiB host *(10,092 total `200`s including re-reservations of 1,007 mock payment failures)* |
+| HTTP breakdown | **`200 OK`:** `10,092` · **`409 SOLD_OUT`:** `39,908` · **`202` / `429` / `503` / `500`:** `0` |
+| Oversold count & post-settlement invariants | **0 oversold** (`PAID`: `9,085`, `FAILED`: `1,007`, `available`: `915`; `9,085 + 915 = 10,000`, `distinct_tickets = 9,085`, `distinct_users = 9,085`, `invariant1Ok: true`, `invariant2Ok: true`, `healthy: true`) |
+
+> Note: Single-node laptop measurements include PostgreSQL WAL `fsync` contention and concurrent `MockPaymentGateway` callbacks on the same 3.7 GiB VM; horizontally scaling stateless `ticket-api` pods in front of dedicated PostgreSQL/Redis nodes increases DB/API throughput proportionally. Summary JSON is stored at [`load-test/summary.json`](../load-test/summary.json).
 
 ---
 

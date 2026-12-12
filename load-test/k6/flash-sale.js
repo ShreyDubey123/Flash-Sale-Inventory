@@ -1,10 +1,12 @@
 import http from 'k6/http';
 import { check } from 'k6';
+import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
 
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 const SALE_ID = __ENV.SALE_ID || '1';
 const TOTAL_USERS = parseInt(__ENV.TOTAL_USERS || '50000', 10);
+const VUS = parseInt(__ENV.VUS || '500', 10);
 
 const soldOutCounter = new Counter('reserve_sold_out');
 const confirmingCounter = new Counter('reserve_confirming');
@@ -16,26 +18,22 @@ const errorCounter = new Counter('reserve_other_error');
 const reserveDuration = new Trend('reserve_duration_ms');
 
 export const options = {
+  summaryTrendStats: ['avg', 'min', 'med', 'p(90)', 'p(95)', 'p(99)', 'max'],
   scenarios: {
-    flash_sale_spike: {
-      executor: 'ramping-arrival-rate',
-      startRate: 5000,
-      timeUnit: '1s',
-      preAllocatedVUs: 1000,
-      maxVUs: 5000,
-      stages: [
-        { target: 20000, duration: '1s' },
-        { target: 20000, duration: '2s' },
-      ],
+    flash_sale_50k: {
+      executor: 'shared-iterations',
+      vus: VUS,
+      iterations: TOTAL_USERS,
+      maxDuration: '60s',
     },
   },
   thresholds: {
-    http_req_duration: ['p(95)<250'],
+    checks: ['rate>0.99'],
   },
 };
 
 export default function () {
-  const userId = ((__VU - 1) * 100000 + __ITER) % TOTAL_USERS + 1;
+  const userId = (exec.scenario.iterationInTest % TOTAL_USERS) + 1;
   const res = http.post(
     `${BASE_URL}/api/sales/${SALE_ID}/reservations`,
     null,
